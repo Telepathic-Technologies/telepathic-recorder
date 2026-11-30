@@ -1,0 +1,24 @@
+.build/
+dist/
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local research data and credentials
+TelepathicRecordings/
+session-*/
+*.mp4
+*.jsonl
+*.log
+*.csv
+*.xdf
+*.edf
+*.bdf
+*.npy
+*.npz
+*.h5
+*.hdf5
+.env
+.env.*
+.DS_Store
+*.dSYM/
