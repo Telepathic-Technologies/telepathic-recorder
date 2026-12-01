@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Advisory in Phase 1: warns, never blocks. CI is the real gate.
+#
+# Enable with:  git config core.hooksPath .githooks
+# See Telepathic-Knowledge/process/attribution-and-status.md
+set -uo pipefail
+msg_file="$1"
+msg="$(cat "$msg_file")"
+
+# Merge, revert, fixup and squash commits carry no tier of their own.
+case "$msg" in
+  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+esac
+
+warn() { printf '\033[33mcommit-msg:\033[0m %s\n' "$1" >&2; }
+
+grep -qiE '^Change-Tier:[[:space:]]*[123][[:space:]]*$' <<<"$msg" \
+  || warn "no 'Change-Tier: <1|2|3>' trailer. CI will compute the tier from the paths touched."
+
+if grep -qiE '^Change-Tier:[[:space:]]*[12][[:space:]]*$' <<<"$msg"; then
+  grep -qiE '^Operator:[[:space:]]*@?[A-Za-z0-9_-]+' <<<"$msg" \
+    || warn "T1/T2 change with no 'Operator:' trailer naming who ran the agent."
+fi
+
+exit 0

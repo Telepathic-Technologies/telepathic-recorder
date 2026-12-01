@@ -1,0 +1,34 @@
+# Canonical commit identities.
+#
+# This file rewrites what `git log`, `git shortlog`, and `git blame` display
+# WITHOUT rewriting history. Nothing is lost; the original author lines stay in
+# the objects. See Telepathic-Knowledge/process/attribution-and-status.md.
+#
+# Left side  = canonical identity to display.
+# Right side = the raw identity found in history.
+
+# --- Humans ---
+Ellery Buntel <buntel.ellery@gmail.com>
+Ellery Buntel <buntel.ellery@gmail.com> EB-Telepathic <eb@telepathtechnologies.com>
+Jason Rosenstein <jayrosenstein@gmail.com>
+Noah <noah@telepathtechnologies.com> noahtelepathic <noah@telepathtechnologies.com>
+
+# --- Agents ---
+# Agent commits were made under several display names, and most of them used a
+# human's personal email address. Mapping name+email pairs (not bare emails)
+# keeps a human's own commits from being swept in.
+Telepathic Agent <agents@telepathtechnologies.com> Spark (Telepathic AI) <newagent013@gmail.com>
+Telepathic Agent <agents@telepathtechnologies.com> Spark (Telepathic AI) <spark@telepathic.ai>
+Telepathic Agent <agents@telepathtechnologies.com> Telepathic-Spark <newagent013@gmail.com>
+Telepathic Agent <agents@telepathtechnologies.com> Spark (Telepathic agent) <spark@users.noreply.github.com>
+Telepathic Agent <agents@telepathtechnologies.com> Spark (Claude Code) <noreply@anthropic.com>
+Telepathic Agent <agents@telepathtechnologies.com> Claude <noreply@anthropic.com>
+
+# --- UNRESOLVED ---
+# `luxnovaofficial` is a Telepathic-Technologies org member with 34 commits
+# across two addresses, concentrated in EEGFoundationModel. Both are almost
+# certainly the same person, but which person has not been confirmed, so no
+# canonical mapping is asserted here. Uncomment and complete once known.
+#
+#   <REAL NAME> <preferred@email>  luxnovaofficial <newintellect8@gmail.com>
+#   <REAL NAME> <preferred@email>  Lux Nova <luxnovaops@gmail.com>

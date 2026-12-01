@@ -1,0 +1,180 @@
+name: verify
+
+# Phase 2: ADVISORY. Posts a verdict; does not block a merge.
+# Phase 3 makes `verify` a required check, at which point a NO-GO blocks.
+#
+# This workflow runs the MECHANICAL gates only -- tier, sign-off, evidence --
+# and labels the PR `verify:needed`. That label is what the local runtime works
+# off; it is the load-bearing line in this file.
+#
+# The review itself is NOT here. It is an agent that did not write the change,
+# running on the local runtime: it reads the diff and the surrounding code,
+# never the authoring session's reasoning, because an agent asked to check its
+# own work mostly confirms it. It cannot run in CI, because it reaches the
+# model through a proxy bound to 127.0.0.1 on that machine.
+#
+# See Telepathic-Knowledge/process/review-lifecycle.md
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: independent verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event.pull_request.draft == false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Flag this PR for the local runtime. The event that created the work
+      # files it -- this is why the tick never has to survey.
+      #
+      # Runs FIRST and with if: always(), so queueing never depends on the
+      # verification pipeline succeeding. A policy-violating PR makes the
+      # tier step exit 2 under `set -euo pipefail`, aborting the job -- and
+      # that is exactly the change that most needs a fast verifier. Placed
+      # last it would be skipped, silently falling back to the 24h sweep.
+      - name: Queue for local verification
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          for l in verify:running verify:no-go verify:go verify:blocked fix:running; do
+            gh pr edit "$PR" --remove-label "$l" 2>/dev/null || true
+          done
+          # stderr kept on the add: it names which repo is missing the label.
+          gh pr edit "$PR" --add-label "verify:needed" \
+            || echo "::warning::could not label; the daily reconcile sweep will catch this PR"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install --quiet pyyaml
+
+      - name: Assemble the review packet
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin "$BASE_SHA" || true
+          mkdir -p /tmp/packet
+          git diff --name-status "$BASE_SHA" "$HEAD_SHA" > /tmp/packet/paths.txt
+          git diff "$BASE_SHA" "$HEAD_SHA"                > /tmp/packet/full.diff
+          git diff --stat "$BASE_SHA" "$HEAD_SHA"         > /tmp/packet/stat.txt
+          test -s /tmp/packet/paths.txt || { echo "::error::empty diff"; exit 1; }
+          wc -l /tmp/packet/full.diff
+
+      - name: Compute tier
+        id: tier
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -euo pipefail
+          d=$(printf '%s' "$BODY" | grep -oiE '^[[:space:]]*-[[:space:]]*\[x\][[:space:]]*T[123]' \
+                | grep -oE 'T[123]' | tr -d 'T' | sort -n | head -1 || true)
+          python3 .telepathic/compute_tier.py --declared "${d:-3}" \
+            --paths-from /tmp/packet/paths.txt | tee /tmp/packet/tier.txt
+          eff=$(grep -oE 'effective=[0-9]+' /tmp/packet/tier.txt | cut -d= -f2)
+          echo "effective=$eff" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tier's sign-off
+        id: signoff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          TIER: ${{ steps.tier.outputs.effective }}
+        run: |
+          set -euo pipefail
+          if [ "$TIER" = "3" ]; then
+            echo "state=satisfied"  >> "$GITHUB_OUTPUT"
+            echo "detail=T3 needs no human sign-off." >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          approvers=$(gh pr view "$PR" --json reviews \
+            --jq '[.reviews[] | select(.state=="APPROVED") | .author.login] | unique | join(",")')
+          if [ "$TIER" = "1" ]; then
+            case ",$approvers," in
+              *,ebuntel,*) echo "state=satisfied" >> "$GITHUB_OUTPUT";
+                           echo "detail=T1 signed off by @ebuntel." >> "$GITHUB_OUTPUT" ;;
+              *) echo "state=pending" >> "$GITHUB_OUTPUT";
+                 echo "detail=T1 requires @ebuntel's approval and a merged ADR. Approvals so far: ${approvers:-none}." >> "$GITHUB_OUTPUT" ;;
+            esac
+          else
+            if [ -n "$approvers" ]; then
+              echo "state=satisfied" >> "$GITHUB_OUTPUT"
+              echo "detail=T2 signed off by: $approvers." >> "$GITHUB_OUTPUT"
+            else
+              echo "state=pending" >> "$GITHUB_OUTPUT"
+              echo "detail=T2 requires the operator's approval. None yet." >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Evidence declared?
+        id: evidence
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # Presence only. Whether the evidence COVERS the diff is a judgment
+          # the reviewing agent makes; this step just refuses silence.
+          if printf '%s' "$BODY" | grep -qiE '^[[:space:]]*[-*]?[[:space:]]*\*{0,2}Ran:?\*{0,2}'; then
+            echo "state=declared" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=missing" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Post verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          TIER: ${{ steps.tier.outputs.effective }}
+          SIGN: ${{ steps.signoff.outputs.state }}
+          SIGN_DETAIL: ${{ steps.signoff.outputs.detail }}
+          EV: ${{ steps.evidence.outputs.state }}
+        run: |
+          {
+            echo "## Verification (advisory)"
+            echo
+            echo '```'
+            cat /tmp/packet/tier.txt
+            echo '```'
+            echo
+            echo "| Gate | State |"
+            echo "|---|---|"
+            echo "| tier | T$TIER |"
+            echo "| sign-off | $SIGN — $SIGN_DETAIL |"
+            echo "| evidence | $EV |"
+            echo
+            echo "_The independent agent review does not run in CI. It runs on"
+            echo "the local runtime, which reaches the model through a proxy on"
+            echo "127.0.0.1 that a GitHub-hosted runner cannot reach. This job"
+            echo "labels the PR \`verify:needed\`; the verdict arrives as its own"
+            echo "comment, usually within one 30-minute tick._"
+            echo
+            echo "_Advisory in Phase 2: this reports but does not block._"
+            echo "_Phase 3 makes \`verify\` required, and a NO-GO will block the merge._"
+          } > /tmp/packet/verdict.md
+          cat /tmp/packet/verdict.md >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$PR" --body-file /tmp/packet/verdict.md --edit-last --create-if-none || \
+            gh pr comment "$PR" --body-file /tmp/packet/verdict.md
+
+      - name: Archive the packet
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-packet-pr${{ github.event.pull_request.number }}
+          path: /tmp/packet/
+          retention-days: 90
