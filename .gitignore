@@ -22,3 +22,4 @@ session-*/
 .env.*
 .DS_Store
 *.dSYM/
+typing-*/

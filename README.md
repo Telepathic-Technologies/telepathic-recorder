@@ -4,6 +4,50 @@ A local macOS 13+ app for explicitly started sessions of main-display video,
 physical keyboard events, and an eight-channel EEG LSL stream. Native Swift,
 ScreenCaptureKit, CoreGraphics, and AVFoundation; Python/pylsl handles EEG.
 
+## Typing-only training-data task
+
+Use the source script for focused copy-typing instead of the general computer-use
+app. It records eight-channel EEG and keys entered in its own text field, with
+prompt/response trial labels. It does not record the screen or background keys.
+This collects labeled data; it does not train a model.
+
+```sh
+git pull
+python3 -m venv .venv
+.venv/bin/python -m pip install pylsl
+.venv/bin/python typing_training.py --stream-name TelepathicEEG --trials 10
+```
+
+Python must include Tkinter (`python3 -c "import tkinter"` checks availability).
+Start your existing board-to-LSL outlet first, then press Start to consent. Type
+only the displayed sentence and press Enter. Escape or leaving the input field
+pauses the task; resume manually and restart the interrupted sentence. Finish
+saves the session under `~/TelepathicRecordings/typing-.../`. These files include
+entered text and EEG; keep them private. Only completed trials should be used as
+training examples. Key timestamps are GUI callback receipt times on the same
+macOS host clock as the EEG mapping; the raw Tk event time is retained separately.
+They are not measured physical switch-closure times. Prompt UI-idle markers do
+not establish physical display onset.
+
+**Clock checks:** the bridge waits for two seconds of valid live data before
+arming typing. It discards and counts only the startup buffer before validation,
+uses the tightest of seven local-clock mapping brackets, and preserves original
+source/receipt timestamps. Mapped times more than 5 ms ahead of receipt, more
+than 250 ms behind receipt, or non-monotonic are rejected with a `clock_violation`.
+These are configurable engineering acceptance limits, not verified alignment
+accuracy. No source timestamps are silently shifted or resampled. Periodic
+`clock_quality` records expose the observed lag range.
+
+The previous test's 1.8–2.0-second future timestamps are rejected, not repaired.
+The source adapter's sequence origin and actual sample rate still need fixing
+in `board_to_lsl.py`; that script is not included here. Physical alignment and
+long-term drift must be validated with the real device. The downloadable v0.1.0
+app predates these changes; launch the source script above for typing-only work.
+
+```sh
+.venv/bin/python inspect_session.py ~/TelepathicRecordings/typing-...
+```
+
 ## Download
 
 [Download the v0.1.0 Apple Silicon app](https://github.com/Telepathic-Technologies/telepathic-recorder/releases/tag/v0.1.0),

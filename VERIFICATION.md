@@ -23,3 +23,21 @@ accuracy or millisecond synchronization. This is an experimental local recorder.
 The build scripts use a compiler-local VFS overlay when an upgraded Apple
 Command Line Tools installation retains duplicate SwiftBridging module maps.
 They do not modify the SDK or system files.
+
+## Typing-only source update — December 1, 2026
+
+Added a focused copy-typing task with EEG, trial labels, local input events, and
+manual pause/resume. No screen/global keyboard capture is used by this script.
+The idle task window was visually checked; no recording was started during QA.
+
+Fifteen Python tests passed, including two actual local LSL integrations: valid
+synthetic input becomes ready only after clock validation, while a synthetic
+stream timestamped 1.9 seconds ahead exits with a clock violation and never
+becomes ready. Focused-input scoping and Return key trial boundaries are covered.
+The updated audit flags all 36,020 future-dated samples in the supplied run.
+No private session files or measurements are included in this source update.
+
+These changes reject invalid timing, preserve original timestamps, and tighten
+local-clock anchoring. They do not repair the unavailable board-to-LSL adapter
+or establish physical EEG-to-key alignment. v0.1.0 binaries are unchanged; use
+`typing_training.py` from current source for the typing-only task.

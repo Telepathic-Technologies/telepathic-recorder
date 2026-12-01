@@ -16,7 +16,7 @@ class AuditTests(unittest.TestCase):
             (directory / "session.json").write_text(json.dumps({"state": "closed", "eeg_required": True}))
             (directory / "frames.jsonl").write_text(json.dumps({"file": "test.mp4", "frame": 0}) + "\n")
             (directory / "events.jsonl").write_text(json.dumps({"type": "video_finalized", "file": "test.mp4", "status": 2, "error": ""}) + "\n")
-            (directory / "part-0001-eeg.jsonl").write_text(json.dumps({"type": "sample", "values": [0] * 8}) + "\n")
+            (directory / "part-0001-eeg.jsonl").write_text(json.dumps({"type": "sample", "values": [0] * 8, "host_ns": 1000000000, "received_host_ns": 1001000000}) + "\n")
             (directory / "test.mp4").touch()
             self.assertTrue(audit.inspect(directory)["passed_structural_audit"])
 

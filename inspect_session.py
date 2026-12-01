@@ -13,6 +13,7 @@ def inspect(directory):
     finalized = set()
     videos = set()
     for path in sorted(directory.glob("*.jsonl")):
+        previous_sample = None
         with path.open() as source:
             for number, line in enumerate(source, 1):
                 try:
@@ -32,6 +33,16 @@ def inspect(directory):
                         issues.append("Video failed to finalize: " + row["file"])
                 if kind == "frame":
                     videos.add(row["file"])
+                if kind == 'sample':
+                    if 'host_ns' not in row or 'received_host_ns' not in row:
+                        counts['missing_sample_timestamps'] += 1
+                    else:
+                        lag = row['received_host_ns'] - row['host_ns']
+                        counts['future_timestamp'] += int(lag < -5_000_000)
+                        counts['stale_timestamp'] += int(lag > 250_000_000)
+                        if previous_sample is not None:
+                            counts['timestamp_nonmonotonic'] += int(row['host_ns'] <= previous_sample)
+                        previous_sample = row['host_ns']
                 if kind == "sample" and len(row.get("values", [])) != 8:
                     issues.append("EEG sample width is not eight")
     if metadata.get("state") != "closed":
@@ -39,11 +50,11 @@ def inspect(directory):
     for video in sorted(videos):
         if video not in finalized or not (directory / video).is_file():
             issues.append("Missing or unfinished video: " + video)
-    if not videos:
+    if not videos and metadata.get('mode') != 'typing_only':
         issues.append("No encoded screen frames")
     if metadata.get("eeg_required") and counts["sample"] == 0:
         issues.append("EEG was required but no samples were recorded")
-    for kind in ("error", "video_frame_dropped", "screen_stop_error", "eeg_pipe_error", "sample_discontinuity"):
+    for kind in ("error", "clock_violation", "future_timestamp", "stale_timestamp", "timestamp_nonmonotonic", "missing_sample_timestamps", "video_frame_dropped", "screen_stop_error", "eeg_pipe_error", "sample_discontinuity"):
         if counts[kind]:
             issues.append("%s: %d (review the source logs)" % (kind, counts[kind]))
     return {"directory": str(directory), "metadata_state": metadata.get("state"),
