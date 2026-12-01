@@ -1,0 +1,71 @@
+name: change-tier
+
+# ADVISORY (Phase 1). Reports the computed tier; does not fail the build.
+# Phase 3 makes this a required check. See
+# Telepathic-Knowledge/process/rollout.md
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  tier:
+    name: compute change tier
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install --quiet pyyaml
+
+      - name: Changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # The base commit is not guaranteed to be present; fetch it directly.
+          git fetch --no-tags --quiet origin "$BASE_SHA" || true
+          git diff --name-status "$BASE_SHA" "$HEAD_SHA" > /tmp/changed.txt
+          echo "Changed files:"; cat /tmp/changed.txt
+          # An empty diff means the comparison is broken, not that nothing
+          # changed -- a PR always changes something. Fail loudly.
+          if [ ! -s /tmp/changed.txt ]; then
+            echo "::error::no changed paths resolved; tier cannot be computed"
+            exit 1
+          fi
+
+      - name: Declared tier from PR body
+        id: declared
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          # "- [x] T2 — ..." anywhere in the body; default 3 if unchecked.
+          t=$(printf '%s' "$BODY" | grep -oiE '^[[:space:]]*-[[:space:]]*\[x\][[:space:]]*T[123]' \
+                | grep -oE 'T[123]' | tr -d 'T' | sort -n | head -1)
+          echo "tier=${t:-3}" >> "$GITHUB_OUTPUT"
+
+      - name: Compute
+        continue-on-error: true
+        run: |
+          python3 .telepathic/compute_tier.py \
+            --declared "${{ steps.declared.outputs.tier }}" \
+            --paths-from /tmp/changed.txt | tee /tmp/tier.txt
+
+      - name: Summary
+        if: always()
+        run: |
+          { echo '### Change tier (advisory)'; echo; echo '```';
+            cat /tmp/tier.txt 2>/dev/null || echo 'tier computation failed';
+            echo '```';
+            echo '_Advisory in Phase 1. Becomes a required check in Phase 3._';
+          } >> "$GITHUB_STEP_SUMMARY"
