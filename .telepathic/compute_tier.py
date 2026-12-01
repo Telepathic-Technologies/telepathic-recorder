@@ -72,14 +72,17 @@ def main() -> int:
                     help="file with one changed path per line")
     args = ap.parse_args()
 
-    # Lines are "<STATUS>\t<path>" from `git diff --name-status`, or a bare path.
+    # --name-status emits two paths for renames/copies. Score both with the
+    # original status: neither is eligible for the new-file relaxation.
     entries = []
-    for ln in args.paths_from.read_text().splitlines():
-        ln = ln.rstrip("\n")
-        if not ln.strip():
+    for line in args.paths_from.read_text().splitlines():
+        if not line.strip():
             continue
-        status, _, rest = ln.partition("\t")
-        entries.append((status.strip(), rest.strip()) if rest.strip() else ("M", status.strip()))
+        status, *paths = line.split("\t")
+        if paths:
+            entries.extend((status, path) for path in paths)
+        else:
+            entries.append(("M", status))  # bare path
     paths = [p for _, p in entries]
     policy = load_policy()
     computed, hits = compute(entries, policy)

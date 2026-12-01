@@ -82,18 +82,28 @@ jobs:
       - name: Compute tier
         id: tier
         env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           d=$(printf '%s' "$BODY" | grep -oiE '^[[:space:]]*-[[:space:]]*\[x\][[:space:]]*T[123]' \
                 | grep -oE 'T[123]' | tr -d 'T' | sort -n | head -1 || true)
+          rc=0
           python3 .telepathic/compute_tier.py --declared "${d:-3}" \
-            --paths-from /tmp/packet/paths.txt | tee /tmp/packet/tier.txt
+            --paths-from /tmp/packet/paths.txt > /tmp/packet/tier.txt || rc=$?
+          policy=.telepathic/change-policy.yml
+          if [[ $rc == 3 && ! -e "$policy" ]] && ! git cat-file -e "$BASE_SHA:$policy" 2>/dev/null; then
+            echo 'Tier unavailable: no change policy configured.' > /tmp/packet/tier.txt
+            exit 0  # Advisory bootstrap only; do not claim sign-off.
+          fi
+          [[ $rc == 0 ]] || exit "$rc"
+          cat /tmp/packet/tier.txt
           eff=$(grep -oE 'effective=[0-9]+' /tmp/packet/tier.txt | cut -d= -f2)
           echo "effective=$eff" >> "$GITHUB_OUTPUT"
 
       - name: Check the tier's sign-off
         id: signoff
+        if: steps.tier.outputs.effective != ''
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -155,8 +165,13 @@ jobs:
             echo
             echo "| Gate | State |"
             echo "|---|---|"
-            echo "| tier | T$TIER |"
-            echo "| sign-off | $SIGN — $SIGN_DETAIL |"
+            if [ -n "$TIER" ]; then
+              echo "| tier | T$TIER |"
+              echo "| sign-off | $SIGN — $SIGN_DETAIL |"
+            else
+              echo '| tier | unavailable |'
+              echo '| sign-off | not evaluated |'
+            fi
             echo "| evidence | $EV |"
             echo
             echo "_The independent agent review does not run in CI. It runs on"
