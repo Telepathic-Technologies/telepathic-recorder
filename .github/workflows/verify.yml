@@ -29,6 +29,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install --quiet pyyaml
+      - run: python3 -m unittest discover -s tests -v
+
   verify:
     name: independent verification
     runs-on: ubuntu-latest
@@ -169,7 +181,7 @@ jobs:
               echo "| tier | T$TIER |"
               echo "| sign-off | $SIGN — $SIGN_DETAIL |"
             else
-              echo '| tier | unavailable |'
+              echo "| tier | unavailable ([bootstrap run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)) |"
               echo '| sign-off | not evaluated |'
             fi
             echo "| evidence | $EV |"
