@@ -7,21 +7,47 @@ from pathlib import Path
 
 
 def inspect(directory):
-    metadata = json.loads((directory / "session.json").read_text())
     counts = Counter()
     issues = []
+    try:
+        metadata = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        if not isinstance(metadata, dict) or not isinstance(metadata.get("state"), str):
+            raise ValueError("invalid session metadata")
+    except (OSError, ValueError):
+        # An interrupted recorder may have flushed streams before session.json.
+        # Continue the audit without assuming that any recording was finalized.
+        metadata = {}
+        issues.append("session.json: missing, unreadable or incomplete metadata")
     finalized = set()
     videos = set()
     for path in sorted(directory.glob("*.jsonl")):
         previous_sample = None
-        with path.open() as source:
+        with path.open("rb") as source:
             for number, line in enumerate(source, 1):
                 try:
-                    row = json.loads(line)
+                    # Decode one line at a time so a split UTF-8 character at
+                    # the end cannot hide intact records in the same buffer.
+                    row = json.loads(line.decode("utf-8"))
+                    if not isinstance(row, dict):
+                        raise ValueError
+                    kind = row.get("type", "frame" if path.name == "frames.jsonl" else "unknown")
+                    if not isinstance(kind, str):
+                        raise ValueError
+                    if kind in ("frame", "video_finalized"):
+                        video = row.get("file")
+                        if not isinstance(video, str) or not video or Path(video).name != video or "\x00" in video:
+                            raise ValueError
+                    if kind == "sample":
+                        if not isinstance(row.get("values"), list) or len(row["values"]) != 8:
+                            raise ValueError
+                        for key in ("host_ns", "received_host_ns"):
+                            if key in row and type(row[key]) is not int:
+                                raise ValueError
                 except ValueError:
-                    issues.append("%s:%d: invalid/incomplete JSON" % (path.name, number))
+                    counts["malformed_rows"] += 1
+                    if counts["malformed_rows"] <= 20:
+                        issues.append("%s:%d: invalid/incomplete record" % (path.name, number))
                     continue
-                kind = row.get("type", "frame" if path.name == "frames.jsonl" else "unknown")
                 counts[kind] += 1
                 if kind in ("error", "video_frame_dropped", "screen_stop_error", "eeg_pipe_error", "sample_discontinuity"):
                     # Summarize below rather than collecting potentially unbounded messages.
@@ -43,8 +69,8 @@ def inspect(directory):
                         if previous_sample is not None:
                             counts['timestamp_nonmonotonic'] += int(row['host_ns'] <= previous_sample)
                         previous_sample = row['host_ns']
-                if kind == "sample" and len(row.get("values", [])) != 8:
-                    issues.append("EEG sample width is not eight")
+    if counts["malformed_rows"] > 20:
+        issues.append("malformed_rows: %d (showing first 20)" % counts["malformed_rows"])
     if metadata.get("state") != "closed":
         issues.append("Session is not cleanly closed: " + metadata.get("state", "unknown"))
     for video in sorted(videos):

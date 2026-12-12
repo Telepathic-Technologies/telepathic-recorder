@@ -28,3 +28,39 @@ class AuditTests(unittest.TestCase):
             report = audit.inspect(directory)
             self.assertFalse(report["passed_structural_audit"])
             self.assertEqual(len(report["issues"]), 4)
+
+    def test_truncated_metadata_and_split_utf8_preserve_recoverable_rows(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            (directory / "session.json").write_bytes(b'{"state":')
+            source = directory / "events.jsonl"
+            raw = b'{"type":"error"}\n{"message":"\xc3'
+            source.write_bytes(raw)
+            report = audit.inspect(directory)
+            self.assertFalse(report["passed_structural_audit"])
+            self.assertEqual(report["counts"]["error"], 1)
+            self.assertTrue(any("events.jsonl:2" in issue for issue in report["issues"]))
+            self.assertTrue(any("session.json" in issue for issue in report["issues"]))
+            self.assertEqual(source.read_bytes(), raw)
+
+    def test_invalid_rows_do_not_hide_later_records(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            (directory / "session.json").write_text('{"state":"closed","mode":"typing_only"}')
+            malformed = [None, {"type": []}, {"type": "frame"}, {"type": "video_finalized", "file": 0},
+                         {"type": "sample", "values": None, "host_ns": None, "received_host_ns": 3}]
+            rows = malformed + [{"type": "sample", "values": [0]*8, "host_ns": 2, "received_host_ns": 4}]
+            (directory / "events.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            report = audit.inspect(directory)
+            self.assertFalse(report["passed_structural_audit"])
+            self.assertEqual(report["counts"]["malformed_rows"], len(malformed))
+            self.assertEqual(report["counts"]["sample"], 1)
+
+    def test_missing_metadata_and_many_bad_rows_bound_the_diagnostics(self):
+        with tempfile.TemporaryDirectory() as path:
+            directory = Path(path)
+            (directory / "events.jsonl").write_bytes(b'{\n'*5000)
+            report = audit.inspect(directory)
+            self.assertFalse(report["passed_structural_audit"])
+            self.assertEqual(report["counts"]["malformed_rows"], 5000)
+            self.assertLess(len(report["issues"]), 100)
